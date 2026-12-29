@@ -592,6 +592,9 @@ interface ExportHTMLPluginSettings {
 	exportPath: string;
 	/** 导出使用的 HTML 模板版本：v1 经典、v2 双主题、v3 复刻 Obsync 分享页 */
 	templateVersion: TemplateVersion;
+	wechatSignatureEnabled: boolean;
+	wechatPublisher: string;
+	wechatEditor: string;
 }
 
 /**
@@ -601,7 +604,10 @@ const DEFAULT_SETTINGS: ExportHTMLPluginSettings = {
 	autoOpenFolder: true,
 	exportPath: '',
 	/** 默认使用 v3（复刻 Obsync 分享页的阅读版式） */
-	templateVersion: 'v3'
+	templateVersion: 'v3',
+	wechatSignatureEnabled: true,
+	wechatPublisher: '芯化兰德',
+	wechatEditor: '张聪奕'
 };
 
 /**
@@ -983,6 +989,7 @@ export default class ExportHTMLPlugin extends Plugin {
 		if (this.settings.templateVersion === 'v2' || this.settings.templateVersion === 'v4') {
 			return buildV2Template({
 				wechat: this.settings.templateVersion === 'v4',
+				signature: { enabled: this.settings.wechatSignatureEnabled, publisher: this.settings.wechatPublisher, editor: this.settings.wechatEditor },
 				title: documentTitle,
 				tocHtml: this.generateNestedTOC(headingsData),
 				contentHtml: html,
@@ -1600,6 +1607,9 @@ class ExportHTMLSettingTab extends PluginSettingTab {
 					}
 				}));
 
+		new Setting(containerEl).setName('V4 文末署名').addToggle(toggle => toggle.setValue(this.plugin.settings.wechatSignatureEnabled).onChange(async value => { this.plugin.settings.wechatSignatureEnabled = value; await this.plugin.saveSettings(); }));
+		new Setting(containerEl).setName('V4 出品机构').addText(input => input.setValue(this.plugin.settings.wechatPublisher).onChange(async value => { this.plugin.settings.wechatPublisher = value; await this.plugin.saveSettings(); }));
+		new Setting(containerEl).setName('V4 编辑姓名').addText(input => input.setValue(this.plugin.settings.wechatEditor).onChange(async value => { this.plugin.settings.wechatEditor = value; await this.plugin.saveSettings(); }));
 		new Setting(containerEl)
 			.setName(this.plugin.translate('Auto-open folder after export'))
 			.setDesc(this.plugin.translate('Automatically open the folder containing the exported HTML file after successful export'))
