@@ -980,8 +980,9 @@ export default class ExportHTMLPlugin extends Plugin {
 
 		// v2 模板：独立的排版外壳（浅色/深色主题 + 移动端抽屉目录），
 		// 复用上文已生成的 TOC、 KaTeX 注入与正文 HTML，v1 路径完全不受影响
-		if (this.settings.templateVersion === 'v2') {
+		if (this.settings.templateVersion === 'v2' || this.settings.templateVersion === 'v4') {
 			return buildV2Template({
+				wechat: this.settings.templateVersion === 'v4',
 				title: documentTitle,
 				tocHtml: this.generateNestedTOC(headingsData),
 				contentHtml: html,
@@ -1589,10 +1590,11 @@ class ExportHTMLSettingTab extends PluginSettingTab {
 				.addOption('v1', 'v1')
 				.addOption('v2', 'v2')
 				.addOption('v3', 'v3')
+				.addOption('v4', 'v4 微信公众号版')
 				.setValue(this.plugin.settings.templateVersion)
 				.onChange(async (value: string) => {
 					// 只接受合法值，防止旧配置里出现意外的字符串
-					if (value === 'v1' || value === 'v2' || value === 'v3') {
+					if (value === 'v1' || value === 'v2' || value === 'v3' || value === 'v4') {
 						this.plugin.settings.templateVersion = value;
 						await this.plugin.saveSettings();
 					}
