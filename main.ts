@@ -593,6 +593,8 @@ interface ExportHTMLPluginSettings {
 	/** 导出使用的 HTML 模板版本：v1 经典、v2 双主题、v3 复刻 Obsync 分享页 */
 	templateVersion: TemplateVersion;
 	wechatSignatureEnabled: boolean;
+	wechatResearchEnabled: boolean;
+	wechatResearchLabel: string;
 	wechatPublisher: string;
 	wechatEditor: string;
 }
@@ -606,6 +608,8 @@ const DEFAULT_SETTINGS: ExportHTMLPluginSettings = {
 	/** 默认使用 v3（复刻 Obsync 分享页的阅读版式） */
 	templateVersion: 'v3',
 	wechatSignatureEnabled: true,
+  wechatResearchEnabled: true,
+  wechatResearchLabel: '芯化兰德 | 产业深度研究',
 	wechatPublisher: '芯化兰德',
 	wechatEditor: '张聪奕'
 };
@@ -684,6 +688,7 @@ export default class ExportHTMLPlugin extends Plugin {
 		await this.loadSettings();
 		
 		this.addSettingTab(new ExportHTMLSettingTab(this.app, this));
+    this.addCommand({ id: "insert-wechat-research", name: "插入产业深度研究分隔线", editorCallback: (editor) => { editor.replaceSelection("\n\n<!-- research -->\n\n"); } });
 
 		// 添加命令
 		this.addCommand({
@@ -812,7 +817,11 @@ export default class ExportHTMLPlugin extends Plugin {
 			markdown = this.stripFrontmatter(markdown);
 		}
 
-		const imageLinks = this.extractImageLinks(markdown);
+		const researchToken = "WECHATRESEARCH" + Math.random().toString(36).slice(2) + "END";
+    if (this.settings.templateVersion === 'v4' && this.settings.wechatResearchEnabled) {
+      markdown = splitByCode(markdown).map(segment => segment.code ? segment.text : segment.text.replace(/^<!-- research -->[ \t]*\r?$/gm, "\n" + researchToken + "\n")).join("");
+    }
+    const imageLinks = this.extractImageLinks(markdown);
 		const hasMath = this.detectMathFormulas(markdown);
 		
 		let protectedMarkdown = markdown;
@@ -829,6 +838,15 @@ export default class ExportHTMLPlugin extends Plugin {
 		
 		const tempDiv = document.createElement('div');
 		await MarkdownRenderer.render(this.app, protectedMarkdown, tempDiv, file.path, null);
+    if (this.settings.templateVersion === 'v4' && this.settings.wechatResearchEnabled) {
+      const label = this.settings.wechatResearchLabel.trim();
+      const safeLabel = label.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      tempDiv.querySelectorAll("p").forEach(p => {
+        if (p.textContent?.trim() !== researchToken || p.closest("pre,code")) return;
+        if (!label) { p.remove(); return; }
+        p.outerHTML = "<section class=\"wechat-research\" style=\"margin:24px 0;padding:0;text-align:center;white-space:normal;\"><span style=\"display:inline-block;width:16%;vertical-align:middle;border-top:1px solid #c8d4e3;\"></span><span style=\"display:inline-block;vertical-align:middle;margin:0 8px;font-size:14px;line-height:1.8;font-weight:500;color:#244c7c;\">LABEL</span><span style=\"display:inline-block;width:16%;vertical-align:middle;border-top:1px solid #c8d4e3;\"></span></section>".replace("LABEL", () => safeLabel);
+      });
+    }
 
 		if (this.settings.templateVersion === 'v3') {
 			// 兜底：frontmatter 已剥离，这里再清一次以防正文内嵌属性容器
@@ -1607,7 +1625,9 @@ class ExportHTMLSettingTab extends PluginSettingTab {
 					}
 				}));
 
-		new Setting(containerEl).setName('V4 文末署名').addToggle(toggle => toggle.setValue(this.plugin.settings.wechatSignatureEnabled).onChange(async value => { this.plugin.settings.wechatSignatureEnabled = value; await this.plugin.saveSettings(); }));
+		new Setting(containerEl).setName("V4 产业研究分隔线").addToggle(toggle => toggle.setValue(this.plugin.settings.wechatResearchEnabled).onChange(async value => { this.plugin.settings.wechatResearchEnabled = value; await this.plugin.saveSettings(); }));
+    new Setting(containerEl).setName("V4 栏目名称").addText(input => input.setValue(this.plugin.settings.wechatResearchLabel).onChange(async value => { this.plugin.settings.wechatResearchLabel = value; await this.plugin.saveSettings(); }));
+    new Setting(containerEl).setName('V4 文末署名').addToggle(toggle => toggle.setValue(this.plugin.settings.wechatSignatureEnabled).onChange(async value => { this.plugin.settings.wechatSignatureEnabled = value; await this.plugin.saveSettings(); }));
 		new Setting(containerEl).setName('V4 出品机构').addText(input => input.setValue(this.plugin.settings.wechatPublisher).onChange(async value => { this.plugin.settings.wechatPublisher = value; await this.plugin.saveSettings(); }));
 		new Setting(containerEl).setName('V4 编辑姓名').addText(input => input.setValue(this.plugin.settings.wechatEditor).onChange(async value => { this.plugin.settings.wechatEditor = value; await this.plugin.saveSettings(); }));
 		new Setting(containerEl)
