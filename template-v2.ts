@@ -22,6 +22,7 @@ import { stripLegacyCopyButtons } from './html-utils';
 export interface V2TemplateOptions {
 	/** 文档标题（笔记文件名） */
 	title: string;
+	wechat?: boolean;
 	/** 已生成的嵌套目录 <ul>（复用 generateNestedTOC） */
 	tocHtml: string;
 	/** 渲染并后处理过的正文 HTML */
@@ -864,7 +865,7 @@ const ICON_SUN = `<svg xmlns="http://www.w3.org/2000/svg" width="17" height="17"
  * @returns 完整的单文件离线 HTML 字符串
  */
 export function buildV2Template(options: V2TemplateOptions): string {
-	const { title, tocHtml, contentHtml, mathCss, mathScript } = options;
+	const { title, tocHtml, contentHtml, mathCss, mathScript, wechat } = options;
 
 	// 标题中的 HTML 特殊字符需转义，文件名可能包含 < > & 等字符
 	const safeTitle = title
@@ -889,6 +890,7 @@ export function buildV2Template(options: V2TemplateOptions): string {
 	<title>${safeTitle}</title>
 	<style>${V2_CSS}</style>
 	${THEME_INIT_SCRIPT}
+	${wechat ? `<style>.wechat-copy{right:calc(max(1rem, env(safe-area-inset-right)) + 3rem)}.wechat-copy:disabled{cursor:wait;opacity:.65}.wechat-copy svg{display:block}@media print{.wechat-copy{display:none!important}}</style>` : ""}
 	${mathCss}
 </head>
 <body>
@@ -903,6 +905,7 @@ export function buildV2Template(options: V2TemplateOptions): string {
 		<span class="icon-moon">${ICON_MOON}</span>
 		<span class="icon-sun">${ICON_SUN}</span>
 	</button>
+	${wechat ? `<button type="button" class="theme-toggle wechat-copy" title="复制公众号图文" aria-label="复制公众号图文"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>` : ""}
 	<div class="page">
 		<main class="prose">
 			${bodyHtml}
@@ -910,7 +913,10 @@ export function buildV2Template(options: V2TemplateOptions): string {
 	</div>
 	${INTERACTION_SCRIPT}
 	${mathScript}
+	${wechat ? WECHAT_SCRIPT : ""}
 </body>
 </html>
 `;
 }
+
+const WECHAT_SCRIPT = "<script>(function(){\nvar b=document.querySelector('.wechat-copy'), root=document.querySelector('main.prose'), busy=false;\nvar icon=b.innerHTML;\nvar props='font-family font-size font-weight font-style line-height letter-spacing color background-color text-align text-decoration white-space word-break overflow-wrap margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left border-top border-right border-bottom border-left border-radius list-style-type vertical-align'.split(' ');\nfunction payload(){\nvar clone=root.cloneNode(true), originals=root.querySelectorAll('*'), copies=clone.querySelectorAll('*');\nvar dark=document.documentElement.dataset.theme==='dark';\nvar palette={'rgb(220, 222, 227)':'#232429','rgb(166, 168, 176)':'#5a5c65','rgb(167, 155, 245)':'#5a4fd0','rgb(29, 31, 37)':'#f7f7f9','rgb(30, 33, 41)':'#f6f6f8','rgb(42, 44, 52)':'#e8e9ee'};\nfor(var i=0;i<originals.length;i++){\nvar o=originals[i], c=copies[i];\nif(o.matches('button,script,style,.line-numbers,.copy-code-button')){c.remove();continue;}\nvar s=getComputedStyle(o);\nprops.forEach(function(p){var val=s.getPropertyValue(p);if(dark) Object.keys(palette).forEach(function(k){val=val.split(k).join(palette[k]);});if(val)c.style.setProperty(p,val);});\nif(o.tagName==='IMG'){c.style.maxWidth='100%';c.style.height='auto';c.style.removeProperty('filter');}\nif(o.tagName==='TABLE'){c.style.width='100%';c.style.borderCollapse='collapse';}\nc.removeAttribute('id');\n}\nclone.removeAttribute('class');clone.setAttribute('style','font-family: sans-serif;font-size:16px;line-height:1.8;color:#232429;background-color:#ffffff;');\nreturn {html:clone.outerHTML,plain:root.innerText};\n}\nfunction legacy(p){var ok=false;function handler(e){e.preventDefault();e.clipboardData.setData('text/html',p.html);e.clipboardData.setData('text/plain',p.plain);ok=true;}document.addEventListener('copy',handler);try{document.execCommand('copy');}finally{document.removeEventListener('copy',handler);}if(!ok)throw Error('copy failed');}\nb.addEventListener('click',async function(){if(busy)return;busy=true;b.disabled=true;b.title='正在复制…';b.setAttribute('aria-busy','true');b.innerHTML='…';try{var p; if(navigator.clipboard&&window.ClipboardItem){try{var data=new Promise(function(resolve,reject){requestAnimationFrame(function(){setTimeout(function(){try{p=payload();resolve(p);}catch(e){reject(e);}},0);});});await navigator.clipboard.write([new ClipboardItem({'text/html':data.then(function(x){return new Blob([x.html],{type:'text/html'});}), 'text/plain':data.then(function(x){return new Blob([x.plain],{type:'text/plain'});})})]);}catch(e){legacy(p||await data);}}else{legacy(payload());}b.innerHTML='✓';b.title='已复制';}catch(e){b.innerHTML='!';b.title='复制失败，请重试';}finally{setTimeout(function(){busy=false;b.disabled=false;b.removeAttribute('aria-busy');b.innerHTML=icon;b.title='复制公众号图文';},1500);}});\n})();</script>";
