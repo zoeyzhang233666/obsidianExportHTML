@@ -841,11 +841,26 @@ var INTERACTION_SCRIPT = `
 var ICON_TOC = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>`;
 var ICON_MOON = `<svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
 var ICON_SUN = `<svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>`;
+const WECHAT_SCRIPT = "<script>(function(){\nvar b=document.querySelector('.wechat-copy'), root=document.querySelector('main.prose'), busy=false;\nvar icon=b.innerHTML;\nvar props='font-family font-size font-weight font-style line-height letter-spacing color background-color text-align text-decoration white-space word-break overflow-wrap margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left border-top border-right border-bottom border-left border-radius list-style-type vertical-align'.split(' ');\nfunction payload(){\nvar clone=root.cloneNode(true), originals=root.querySelectorAll('*'), copies=clone.querySelectorAll('*');\nvar dark=document.documentElement.dataset.theme==='dark';\nvar palette={'rgb(220, 222, 227)':'#232429','rgb(166, 168, 176)':'#5a5c65','rgb(167, 155, 245)':'#5a4fd0','rgb(29, 31, 37)':'#f7f7f9','rgb(30, 33, 41)':'#f6f6f8','rgb(42, 44, 52)':'#e8e9ee'};\nfor(var i=0;i<originals.length;i++){\nvar o=originals[i], c=copies[i];\nif(o.matches('button,script,style,.line-numbers,.copy-code-button')){c.remove();continue;}\nvar s=getComputedStyle(o);\nprops.forEach(function(p){var val=s.getPropertyValue(p);if(dark) Object.keys(palette).forEach(function(k){val=val.split(k).join(palette[k]);});if(val)c.style.setProperty(p,val);});\nif(o.tagName==='IMG'){c.style.maxWidth='100%';c.style.height='auto';c.style.removeProperty('filter');}\nif(o.tagName==='TABLE'){c.style.width='100%';c.style.borderCollapse='collapse';}\nc.removeAttribute('id');\n}\nclone.removeAttribute('class');clone.setAttribute('style','font-family: sans-serif;font-size:16px;line-height:1.8;color:#232429;background-color:#ffffff;');\nreturn {html:clone.outerHTML,plain:root.innerText};\n}\nfunction legacy(p){var ok=false;function handler(e){e.preventDefault();e.clipboardData.setData('text/html',p.html);e.clipboardData.setData('text/plain',p.plain);ok=true;}document.addEventListener('copy',handler);try{document.execCommand('copy');}finally{document.removeEventListener('copy',handler);}if(!ok)throw Error('copy failed');}\nb.addEventListener('click',async function(){if(busy)return;busy=true;b.disabled=true;b.title='正在复制…';b.setAttribute('aria-busy','true');b.innerHTML='…';try{var p; if(navigator.clipboard&&window.ClipboardItem){try{var data=new Promise(function(resolve,reject){requestAnimationFrame(function(){setTimeout(function(){try{p=payload();resolve(p);}catch(e){reject(e);}},0);});});await navigator.clipboard.write([new ClipboardItem({'text/html':data.then(function(x){return new Blob([x.html],{type:'text/html'});}), 'text/plain':data.then(function(x){return new Blob([x.plain],{type:'text/plain'});})})]);}catch(e){legacy(p||await data);}}else{legacy(payload());}b.innerHTML='✓';b.title='已复制';}catch(e){b.innerHTML='!';b.title='复制失败，请重试';}finally{setTimeout(function(){busy=false;b.disabled=false;b.removeAttribute('aria-busy');b.innerHTML=icon;b.title='复制公众号图文';},1500);}});\n})();</script>";
+
 function buildV2Template(options) {
-  const { title, tocHtml, contentHtml, mathCss, mathScript } = options;
-  const safeTitle = title.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  const bodyHtml = stripLegacyCopyButtons(contentHtml).replace(/<table([^>]*)>/g, '<div class="table-scroll"><table$1>').replace(/<\/table>/g, "</table></div>");
-  return `<!DOCTYPE html>
+	const { title, tocHtml, contentHtml, mathCss, mathScript, wechat } = options;
+
+	// 标题中的 HTML 特殊字符需转义，文件名可能包含 < > & 等字符
+	const safeTitle = title
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;');
+
+	// 表格统一包进横向滚动容器：窄屏时不挤压列宽，改为左右滚动。
+	// Markdown 渲染不会产生嵌套 table，直接按标签替换成对包裹是安全的。
+	// 同时清掉 Obsidian 注入的失效复制按钮，页面脚本会在运行时重新注入可用的按钮。
+	const bodyHtml = stripLegacyCopyButtons(contentHtml)
+		.replace(/<table([^>]*)>/g, '<div class="table-scroll"><table$1>')
+		.replace(/<\/table>/g, '</table></div>');
+
+	return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 	<meta charset="UTF-8">
@@ -854,6 +869,7 @@ function buildV2Template(options) {
 	<title>${safeTitle}</title>
 	<style>${V2_CSS}</style>
 	${THEME_INIT_SCRIPT}
+	${wechat ? `<style>.wechat-copy{right:calc(max(1rem, env(safe-area-inset-right)) + 3rem)}.wechat-copy:disabled{cursor:wait;opacity:.65}.wechat-copy svg{display:block}@media print{.wechat-copy{display:none!important}}</style>` : ""}
 	${mathCss}
 </head>
 <body>
@@ -863,11 +879,12 @@ function buildV2Template(options) {
 		${tocHtml}
 	</aside>
 	<div class="resize-handle" aria-hidden="true"></div>
-	<button type="button" class="toc-toggle" aria-label="\u6253\u5F00\u76EE\u5F55" aria-controls="toc">${ICON_TOC}</button>
-	<button type="button" class="theme-toggle" aria-label="\u5207\u6362\u6D45\u8272/\u6DF1\u8272\u4E3B\u9898">
+	<button type="button" class="toc-toggle" aria-label="打开目录" aria-controls="toc">${ICON_TOC}</button>
+	<button type="button" class="theme-toggle" aria-label="切换浅色/深色主题">
 		<span class="icon-moon">${ICON_MOON}</span>
 		<span class="icon-sun">${ICON_SUN}</span>
 	</button>
+	${wechat ? `<button type="button" class="theme-toggle wechat-copy" title="复制公众号图文" aria-label="复制公众号图文"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>` : ""}
 	<div class="page">
 		<main class="prose">
 			${bodyHtml}
@@ -875,6 +892,7 @@ function buildV2Template(options) {
 	</div>
 	${INTERACTION_SCRIPT}
 	${mathScript}
+	${wechat ? WECHAT_SCRIPT : ""}
 </body>
 </html>
 `;
@@ -2919,8 +2937,9 @@ var ExportHTMLPlugin = class extends import_obsidian.Plugin {
     toc += "</div>";
     const mathJaxCSS = hasMath ? buildKatexCss() : "";
     const mathJaxScript = hasMath ? buildKatexScript() : "";
-    if (this.settings.templateVersion === "v2") {
+    if (this.settings.templateVersion === "v2" || this.settings.templateVersion === "v4") {
       return buildV2Template({
+        wechat: this.settings.templateVersion === "v4",
         title: documentTitle,
         tocHtml: this.generateNestedTOC(headingsData),
         contentHtml: html,
@@ -3371,8 +3390,8 @@ var ExportHTMLSettingTab = class extends import_obsidian.PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
-    new import_obsidian.Setting(containerEl).setName(this.plugin.translate("HTML template")).setDesc(this.plugin.translate("HTML template used for export.")).addDropdown((dropdown) => dropdown.addOption("v1", "v1").addOption("v2", "v2").addOption("v3", "v3").setValue(this.plugin.settings.templateVersion).onChange(async (value) => {
-      if (value === "v1" || value === "v2" || value === "v3") {
+    new import_obsidian.Setting(containerEl).setName(this.plugin.translate("HTML template")).setDesc(this.plugin.translate("HTML template used for export.")).addDropdown((dropdown) => dropdown.addOption("v1", "v1").addOption("v2", "v2").addOption("v3", "v3").addOption("v4", "v4 微信公众号版").setValue(this.plugin.settings.templateVersion).onChange(async (value) => {
+      if (value === "v1" || value === "v2" || value === "v3" || value === "v4") {
         this.plugin.settings.templateVersion = value;
         await this.plugin.saveSettings();
       }
