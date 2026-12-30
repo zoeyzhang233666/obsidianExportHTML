@@ -21,12 +21,12 @@ export const WECHAT_EDITORIAL_DEFAULTS: WechatEditorialSettings = {
 export function getWechatEditorialStyles(settings: WechatEditorialSettings): WechatEditorialProfile {
   const { wechatEditorialFontSize, wechatEditorialAccent, wechatEditorialMarker, wechatEditorialCoverage } = settings;
   const size = `${wechatEditorialFontSize}px`;
-  const coverage = `${wechatEditorialCoverage}%`;
   const blue = "#194F85";
   const text = `font-size:${size};line-height:1.9;letter-spacing:0.5px;color:#000;`;
   const heading = `padding:0;border:0;font-weight:700;line-height:1.5;letter-spacing:0.5px;color:${blue};`;
+  // WeChat rejects text background gradients in its dark-mode structure check.
   const marker = wechatEditorialCoverage
-    ? `box-shadow:inset 0 -${wechatEditorialCoverage / 100}em 0 ${wechatEditorialMarker};background-image:linear-gradient(to top,${wechatEditorialMarker} ${coverage},transparent ${coverage});`
+    ? `box-shadow:inset 0 -${wechatEditorialCoverage / 100}em 0 ${wechatEditorialMarker};`
     : "";
   const cell = "padding:9px 10px;border:0;border-bottom:1px solid #dce3ea;text-align:left;overflow-wrap:anywhere;word-break:break-word;";
   return {
