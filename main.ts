@@ -1,7 +1,14 @@
-import { App, Notice, Plugin, PluginSettingTab, Setting, TFile, Menu, FileSystemAdapter, MarkdownRenderer } from 'obsidian';
+import { App, Notice, Plugin, PluginSettingTab, Setting, TFile, Menu, FileSystemAdapter, MarkdownRenderer, Component } from 'obsidian';
 import { buildV2Template } from './template-v2';
 import { buildV3Template } from './template-v3';
-import { TemplateVersion } from './template-types';
+import type { HeadingInfo, TemplateVersion } from './template-types';
+import {
+	WECHAT_EDITORIAL_DEFAULTS,
+	getWechatEditorialStyles,
+	normalizeWechatEditorialSettings,
+	prepareWechatEditorialContent,
+	type WechatEditorialSettings
+} from './template-v5';
 import { buildKatexCss, buildKatexScript } from './katex-render';
 import { splitByCode, stripCode, applyMathPlaceholders } from './markdown-utils';
 
@@ -587,7 +594,7 @@ table tr:hover {
 /**
  * 插件设置接口
  */
-interface ExportHTMLPluginSettings {
+interface ExportHTMLPluginSettings extends WechatEditorialSettings {
 	autoOpenFolder: boolean;
 	exportPath: string;
 	/** 导出使用的 HTML 模板版本：v1 经典、v2 双主题、v3 复刻 Obsync 分享页 */
@@ -611,17 +618,9 @@ const DEFAULT_SETTINGS: ExportHTMLPluginSettings = {
   wechatResearchEnabled: true,
   wechatResearchLabel: '芯化兰德 | 产业深度研究',
 	wechatPublisher: '芯化兰德',
-	wechatEditor: '张聪奕'
+	wechatEditor: '张聪奕',
+	...WECHAT_EDITORIAL_DEFAULTS
 };
-
-/**
- * 标题信息接口
- */
-interface HeadingInfo {
-	level: number;
-	id: string;
-	text: string;
-}
 
 /**
  * 翻译词典
@@ -746,6 +745,7 @@ export default class ExportHTMLPlugin extends Plugin {
 	 */
 	async loadSettings() {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+		normalizeWechatEditorialSettings(this.settings);
 	}
 
 	/**
@@ -811,6 +811,9 @@ export default class ExportHTMLPlugin extends Plugin {
 	 * @returns 生成的 HTML 字符串
 	 */
 	async convertMarkdownToHTML(markdown: string, file: TFile): Promise<string> {
+		const version = this.settings.templateVersion;
+		const wechat = version === "v4" || version === "v5";
+		const editorial = version === "v5" ? getWechatEditorialStyles(this.settings) : undefined;
 		// v3 不展示「属性」区块，先在源头剥离 frontmatter，
 		// 否则 Obsidian 渲染时会产出 metadata-container
 		if (this.settings.templateVersion === 'v3') {
@@ -818,7 +821,7 @@ export default class ExportHTMLPlugin extends Plugin {
 		}
 
 		const researchToken = "WECHATRESEARCH" + Math.random().toString(36).slice(2) + "END";
-    if (this.settings.templateVersion === 'v4' && this.settings.wechatResearchEnabled) {
+    if (wechat && this.settings.wechatResearchEnabled) {
       markdown = splitByCode(markdown).map(segment => segment.code ? segment.text : segment.text.replace(/^<!-- research -->[ \t]*\r?$/gm, "\n" + researchToken + "\n")).join("");
     }
     const imageLinks = this.extractImageLinks(markdown);
@@ -837,8 +840,14 @@ export default class ExportHTMLPlugin extends Plugin {
 		}
 		
 		const tempDiv = document.createElement('div');
-		await MarkdownRenderer.render(this.app, protectedMarkdown, tempDiv, file.path, null);
-    if (this.settings.templateVersion === 'v4' && this.settings.wechatResearchEnabled) {
+		const component = editorial ? new Component() : null;
+		component?.load();
+		try {
+			await MarkdownRenderer.render(this.app, protectedMarkdown, tempDiv, file.path, component);
+		} finally {
+			component?.unload();
+		}
+    if (wechat && this.settings.wechatResearchEnabled) {
       const label = this.settings.wechatResearchLabel.trim();
       const safeLabel = label.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
       tempDiv.querySelectorAll("p").forEach(p => {
@@ -973,7 +982,8 @@ export default class ExportHTMLPlugin extends Plugin {
 			processMathPlaceholders(tempDiv);
 		}
 		
-		const headings = tempDiv.querySelectorAll('h1, h2, h3, h4, h5, h6');
+		const headings = tempDiv.querySelectorAll<HTMLHeadingElement>('h1, h2, h3, h4, h5, h6');
+		if (editorial) prepareWechatEditorialContent(tempDiv, headings);
 		const headingsData: HeadingInfo[] = [];
 		
 		headings.forEach((heading, index) => {
@@ -982,10 +992,16 @@ export default class ExportHTMLPlugin extends Plugin {
 				heading.setAttribute('id', heading.id);
 			}
 			
+			let headingText = heading.textContent || "";
+			if (editorial) {
+				const band = heading.firstElementChild;
+				if (band?.classList.contains("wechat-editorial-band")) headingText = headingText.slice(band.textContent.length);
+				headingText = headingText.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+			}
 			headingsData.push({
 				level: parseInt(heading.tagName.charAt(1)),
 				id: heading.id,
-				text: heading.textContent || ''
+				text: headingText
 			});
 		});
 
@@ -1004,9 +1020,10 @@ export default class ExportHTMLPlugin extends Plugin {
 
 		// v2 模板：独立的排版外壳（浅色/深色主题 + 移动端抽屉目录），
 		// 复用上文已生成的 TOC、 KaTeX 注入与正文 HTML，v1 路径完全不受影响
-		if (this.settings.templateVersion === 'v2' || this.settings.templateVersion === 'v4') {
+		if (version === 'v2' || wechat) {
 			return buildV2Template({
-				wechat: this.settings.templateVersion === 'v4',
+				wechat,
+				editorial,
 				signature: { enabled: this.settings.wechatSignatureEnabled, publisher: this.settings.wechatPublisher, editor: this.settings.wechatEditor },
 				title: documentTitle,
 				tocHtml: this.generateNestedTOC(headingsData),
@@ -1607,6 +1624,7 @@ class ExportHTMLSettingTab extends PluginSettingTab {
 		const { containerEl } = this;
 
 		containerEl.empty();
+		const showEditorial = this.plugin.settings.templateVersion === 'v5';
 
 		new Setting(containerEl)
 			.setName(this.plugin.translate('HTML template'))
@@ -1616,20 +1634,47 @@ class ExportHTMLSettingTab extends PluginSettingTab {
 				.addOption('v2', 'v2')
 				.addOption('v3', 'v3')
 				.addOption('v4', 'v4 微信公众号版')
+				.addOption('v5', 'V5 微信公众号·编辑精选版')
 				.setValue(this.plugin.settings.templateVersion)
 				.onChange(async (value: string) => {
 					// 只接受合法值，防止旧配置里出现意外的字符串
-					if (value === 'v1' || value === 'v2' || value === 'v3' || value === 'v4') {
+					if (value === 'v1' || value === 'v2' || value === 'v3' || value === 'v4' || value === 'v5') {
 						this.plugin.settings.templateVersion = value;
 						await this.plugin.saveSettings();
+						if (showEditorial !== (value === "v5")) this.display();
 					}
 				}));
 
-		new Setting(containerEl).setName("V4 产业研究分隔线").addToggle(toggle => toggle.setValue(this.plugin.settings.wechatResearchEnabled).onChange(async value => { this.plugin.settings.wechatResearchEnabled = value; await this.plugin.saveSettings(); }));
-    new Setting(containerEl).setName("V4 栏目名称").addText(input => input.setValue(this.plugin.settings.wechatResearchLabel).onChange(async value => { this.plugin.settings.wechatResearchLabel = value; await this.plugin.saveSettings(); }));
-    new Setting(containerEl).setName('V4 文末署名').addToggle(toggle => toggle.setValue(this.plugin.settings.wechatSignatureEnabled).onChange(async value => { this.plugin.settings.wechatSignatureEnabled = value; await this.plugin.saveSettings(); }));
-		new Setting(containerEl).setName('V4 出品机构').addText(input => input.setValue(this.plugin.settings.wechatPublisher).onChange(async value => { this.plugin.settings.wechatPublisher = value; await this.plugin.saveSettings(); }));
-		new Setting(containerEl).setName('V4 编辑姓名').addText(input => input.setValue(this.plugin.settings.wechatEditor).onChange(async value => { this.plugin.settings.wechatEditor = value; await this.plugin.saveSettings(); }));
+		const wechatLabel = showEditorial ? "公众号" : "V4";
+		new Setting(containerEl).setName(wechatLabel + " 产业研究分隔线").addToggle(toggle => toggle.setValue(this.plugin.settings.wechatResearchEnabled).onChange(async value => { this.plugin.settings.wechatResearchEnabled = value; await this.plugin.saveSettings(); }));
+		new Setting(containerEl).setName(wechatLabel + " 栏目名称").addText(input => input.setValue(this.plugin.settings.wechatResearchLabel).onChange(async value => { this.plugin.settings.wechatResearchLabel = value; await this.plugin.saveSettings(); }));
+		new Setting(containerEl).setName(wechatLabel + " 文末署名").addToggle(toggle => toggle.setValue(this.plugin.settings.wechatSignatureEnabled).onChange(async value => { this.plugin.settings.wechatSignatureEnabled = value; await this.plugin.saveSettings(); }));
+		new Setting(containerEl).setName(wechatLabel + " 出品机构").addText(input => input.setValue(this.plugin.settings.wechatPublisher).onChange(async value => { this.plugin.settings.wechatPublisher = value; await this.plugin.saveSettings(); }));
+		new Setting(containerEl).setName(wechatLabel + " 编辑姓名").addText(input => input.setValue(this.plugin.settings.wechatEditor).onChange(async value => { this.plugin.settings.wechatEditor = value; await this.plugin.saveSettings(); }));
+		if (showEditorial) {
+			const settings = this.plugin.settings;
+			new Setting(containerEl).setName("V5 正文字号（px）").addSlider(slider => slider
+				.setLimits(10, 28, 1).setValue(settings.wechatEditorialFontSize).setDynamicTooltip().onChange(async value => {
+					settings.wechatEditorialFontSize = value;
+					await this.plugin.saveSettings();
+				}));
+			new Setting(containerEl).setName("V5 正文强调色").addColorPicker(picker => picker
+				.setValue(settings.wechatEditorialAccent).onChange(async value => {
+					settings.wechatEditorialAccent = value;
+					await this.plugin.saveSettings();
+				}));
+			new Setting(containerEl).setName("V5 记号笔色带颜色").addColorPicker(picker => picker
+				.setValue(settings.wechatEditorialMarker).onChange(async value => {
+					settings.wechatEditorialMarker = value;
+					await this.plugin.saveSettings();
+				}));
+			new Setting(containerEl).setName("V5 色带覆盖比例（%）").addSlider(slider => slider
+				.setLimits(0, 100, 1).setValue(settings.wechatEditorialCoverage).setDynamicTooltip().onChange(async value => {
+					settings.wechatEditorialCoverage = value;
+					await this.plugin.saveSettings();
+				}));
+		}
+
 		new Setting(containerEl)
 			.setName(this.plugin.translate('Auto-open folder after export'))
 			.setDesc(this.plugin.translate('Automatically open the folder containing the exported HTML file after successful export'))

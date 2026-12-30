@@ -15,6 +15,7 @@
 
 /* 模板版本类型 TemplateVersion 已迁至 template-types.ts，由 main.ts 统一引用 */
 import { stripLegacyCopyButtons } from './html-utils';
+import { buildWechatEditorialCss, type WechatEditorialProfile } from './template-v5';
 
 /**
  * v2 模板入参（共享逻辑由调用方处理：KaTeX 注入、TOC 生成等）
@@ -23,6 +24,7 @@ export interface V2TemplateOptions {
 	/** 文档标题（笔记文件名） */
 	title: string;
 	wechat?: boolean;
+	editorial?: WechatEditorialProfile;
 	signature?: { enabled: boolean; publisher: string; editor: string };
 	/** 已生成的嵌套目录 <ul>（复用 generateNestedTOC） */
 	tocHtml: string;
@@ -866,7 +868,7 @@ const ICON_SUN = `<svg xmlns="http://www.w3.org/2000/svg" width="17" height="17"
  * @returns 完整的单文件离线 HTML 字符串
  */
 export function buildV2Template(options: V2TemplateOptions): string {
-	const { title, tocHtml, contentHtml, mathCss, mathScript, wechat, signature } = options;
+	const { title, tocHtml, contentHtml, mathCss, mathScript, wechat, signature, editorial } = options;
 
 	const signatureHtml = wechat && signature && signature.enabled ? `<section class="wechat-signature" style="margin:36px 0 20px;text-align:center;background:#fff;padding:12px 0;">${[["出品",signature.publisher],["编辑",signature.editor]].filter(([,value])=>value.trim()).map(([label,value])=>`<p style="font-size:14px;line-height:1.9;color:#555555;text-align:center;margin:0 0 4px;font-weight:500;">${label}丨${value.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")}</p>`).join("")}</section>` : "";
 	// 标题中的 HTML 特殊字符需转义，文件名可能包含 < > & 等字符
@@ -893,9 +895,9 @@ export function buildV2Template(options: V2TemplateOptions): string {
 	<style>${V2_CSS}</style>
 	${THEME_INIT_SCRIPT}
 	${wechat ? `<style>.wechat-copy{right:calc(max(1rem, env(safe-area-inset-right)) + 3rem)}.wechat-copy:disabled{cursor:wait;opacity:.65}.wechat-copy svg{display:block}@media print{.wechat-copy{display:none!important}}</style>` : ""}
-	${mathCss}
+	${mathCss}${editorial ? buildWechatEditorialCss(editorial) : ""}
 </head>
-<body>
+<body${editorial ? ' class="wechat-editorial"' : ""}>
 	<div class="toc-overlay"></div>
 	<aside class="toc-panel" id="toc">
 		<div class="toc-title">${safeTitle}</div>
@@ -916,10 +918,41 @@ export function buildV2Template(options: V2TemplateOptions): string {
 	</div>
 	${INTERACTION_SCRIPT}
 	${mathScript}
-	${wechat ? WECHAT_SCRIPT : ""}
+	${wechat ? buildWechatCopyScript(editorial) : ""}
 </body>
 </html>
 `;
 }
 
-const WECHAT_SCRIPT = "<script>(function(){\nvar b=document.querySelector('.wechat-copy'),root=document.querySelector('main.prose'),busy=false,icon=b.innerHTML;\nfunction copy(){\nvar section=document.createElement('section');section.style.cssText='font-size:16px;line-height:1.8;color:#232429;background:#fff';\nvar clone=root.cloneNode(true);\nclone.querySelectorAll('button,script,style,.line-numbers,.copy-code-button').forEach(function(x){x.remove();});\nclone.querySelectorAll('.table-scroll').forEach(function(x){x.replaceWith.apply(x,Array.from(x.childNodes));});\nvar styles={p:'font-size:16px;line-height:1.8;margin:0 0 20px;color:#232429;',img:'display:block;max-width:100%;height:auto;margin:0 auto;',a:'color:#315c98;text-decoration:none;',h1:'font-size:28px;line-height:1.35;font-weight:bold;margin:0 0 16px;color:#232429;',h2:'font-size:22px;line-height:1.4;font-weight:bold;margin:32px 0 16px;padding-bottom:8px;border-bottom:1px solid #e8e9ee;color:#232429;',h3:'font-size:18px;line-height:1.4;font-weight:bold;margin:24px 0 12px;color:#232429;',table:'border-collapse:collapse;width:100%;margin:16px 0;font-size:13px;line-height:1.5;',th:'border:1px solid #e0e3e8;padding:6px;background:#eef3f9;font-weight:bold;word-break:break-word;',td:'border:1px solid #e0e3e8;padding:6px;word-break:break-word;',div:'margin:0 0 16px;',blockquote:'margin:0 0 20px;padding:12px;border-left:3px solid #5a4fd0;background:#f7f7f9;',ul:'margin:0 0 20px;padding-left:24px;',ol:'margin:0 0 20px;padding-left:24px;',pre:'white-space:pre-wrap;word-break:break-word;background:#f6f6f8;padding:12px;',code:'font-family:monospace;'};\nclone.querySelectorAll('*').forEach(function(x){var tag=x.tagName.toLowerCase();if(x.closest('.katex,.wechat-signature,.wechat-research'))return;var caption=tag==='p'&&/^(图[｜|：:]|表[｜|：:])/.test(x.textContent.trim());x.removeAttribute('style');x.removeAttribute('class');x.removeAttribute('id');x.removeAttribute('width');x.removeAttribute('height');x.removeAttribute('align');if(styles[tag])x.setAttribute('style',styles[tag]);if(caption)x.setAttribute('style','font-size:13px;line-height:1.6;color:#666;text-align:center;margin:0 0 20px;');});\nwhile(clone.firstChild)section.appendChild(clone.firstChild);\nvar host=document.createElement('div');host.style.cssText='position:fixed;left:-10000px;top:0;width:680px;pointer-events:none;background:white;color:#232429';host.appendChild(section);document.body.appendChild(host);\nvar selection=window.getSelection(),saved=[];for(var i=0;i<selection.rangeCount;i++)saved.push(selection.getRangeAt(i).cloneRange());\ntry{var range=document.createRange();range.selectNodeContents(section);selection.removeAllRanges();selection.addRange(range);if(!document.execCommand('copy'))throw Error('copy failed');}finally{selection.removeAllRanges();host.remove();saved.forEach(function(r){selection.addRange(r);});}\n}\nb.addEventListener('click',function(){if(busy)return;busy=true;b.disabled=true;b.title='正在复制…';b.innerHTML='…';try{copy();b.innerHTML='✓';b.title='已复制';}catch(e){b.innerHTML='!';b.title='复制失败，请重试';}finally{setTimeout(function(){busy=false;b.disabled=false;b.innerHTML=icon;b.title='复制公众号图文';},1500);}});\n})();</script>";
+// Reuse the original V4 DOM cleanup and clipboard selection for both templates.
+function buildWechatCopyScript(editorial?: WechatEditorialProfile): string {
+  // Record selector matches before the cleanup removes classes.
+  const editorialSetup = editorial ? `
+section.style.cssText=${JSON.stringify(editorial.root)};
+var editorialRules=${JSON.stringify(editorial.rules)},editorialStyles=new Map();
+clone.querySelectorAll('*').forEach(function(x){
+var css=editorialRules.filter(function(rule){return x.matches(rule[0]);}).map(function(rule){return rule[1];}).join('');
+if(css)editorialStyles.set(x,css);
+});
+` : "";
+  const applyStyle = editorial
+    ? "var editorialStyle=editorialStyles.get(x);if(editorialStyle)x.setAttribute('style',editorialStyle);else if(styles[tag])x.setAttribute('style',styles[tag]);if(caption&&!editorialStyle)"
+    : "if(styles[tag])x.setAttribute('style',styles[tag]);if(caption)";
+  return `<script>(function(){
+var b=document.querySelector('.wechat-copy'),root=document.querySelector('main.prose'),busy=false,icon=b.innerHTML;
+function copy(){
+var section=document.createElement('section');section.style.cssText='font-size:16px;line-height:1.8;color:#232429;background:#fff';
+var clone=root.cloneNode(true);
+clone.querySelectorAll('.wechat-research').forEach(function(x){var label=x.textContent.trim();var p=document.createElement('p');p.setAttribute('class','wechat-research');p.setAttribute('style','text-align:center;margin:24px 0;font-size:14px;line-height:1.8;color:#244c7c;font-weight:500;');p.textContent='—— '+label+' ——';x.replaceWith(p);});
+clone.querySelectorAll('button,script,style,.line-numbers,.copy-code-button').forEach(function(x){x.remove();});
+clone.querySelectorAll('.table-scroll').forEach(function(x){x.replaceWith.apply(x,Array.from(x.childNodes));});
+var styles={p:'font-size:16px;line-height:1.8;margin:0 0 20px;color:#232429;',img:'display:block;max-width:100%;height:auto;margin:0 auto;',a:'color:#315c98;text-decoration:none;',h1:'font-size:28px;line-height:1.35;font-weight:bold;margin:0 0 16px;color:#232429;',h2:'font-size:22px;line-height:1.4;font-weight:bold;margin:32px 0 16px;padding-bottom:8px;border-bottom:1px solid #e8e9ee;color:#232429;',h3:'font-size:18px;line-height:1.4;font-weight:bold;margin:24px 0 12px;color:#232429;',table:'border-collapse:collapse;width:100%;margin:16px 0;font-size:13px;line-height:1.5;',th:'border:1px solid #e0e3e8;padding:6px;background:#eef3f9;font-weight:bold;word-break:break-word;',td:'border:1px solid #e0e3e8;padding:6px;word-break:break-word;',div:'margin:0 0 16px;',blockquote:'margin:0 0 20px;padding:12px;border-left:3px solid #5a4fd0;background:#f7f7f9;',ul:'margin:0 0 20px;padding-left:24px;',ol:'margin:0 0 20px;padding-left:24px;',pre:'white-space:pre-wrap;word-break:break-word;background:#f6f6f8;padding:12px;',code:'font-family:monospace;'};
+${editorialSetup}clone.querySelectorAll('*').forEach(function(x){var tag=x.tagName.toLowerCase();if(x.closest('.katex,.wechat-signature,.wechat-research'))return;var caption=tag==='p'&&/^(图[｜|：:]|表[｜|：:])/.test(x.textContent.trim());x.removeAttribute('style');x.removeAttribute('class');x.removeAttribute('id');x.removeAttribute('width');x.removeAttribute('height');x.removeAttribute('align');${applyStyle}x.setAttribute('style','font-size:13px;line-height:1.6;color:#666;text-align:center;margin:0 0 20px;');});
+while(clone.firstChild)section.appendChild(clone.firstChild);
+var host=document.createElement('div');host.style.cssText='position:fixed;left:-10000px;top:0;width:680px;pointer-events:none;background:white;color:#232429';host.appendChild(section);document.body.appendChild(host);
+var selection=window.getSelection(),saved=[];for(var i=0;i<selection.rangeCount;i++)saved.push(selection.getRangeAt(i).cloneRange());
+try{var range=document.createRange();range.selectNodeContents(section);selection.removeAllRanges();selection.addRange(range);if(!document.execCommand('copy'))throw Error('copy failed');}finally{selection.removeAllRanges();host.remove();saved.forEach(function(r){selection.addRange(r);});}
+}
+b.addEventListener('click',function(){if(busy)return;busy=true;b.disabled=true;b.title='正在复制…';b.innerHTML='…';try{copy();b.innerHTML='✓';b.title='已复制';}catch(e){b.innerHTML='!';b.title='复制失败，请重试';}finally{setTimeout(function(){busy=false;b.disabled=false;b.innerHTML=icon;b.title='复制公众号图文';},1500);}});
+})();</script>`;
+}
