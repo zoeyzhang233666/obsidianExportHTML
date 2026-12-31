@@ -33,6 +33,160 @@ function stripLegacyCopyButtons(html) {
   return html.replace(/<button[^>]*class="[^"]*copy-code-button[^"]*"[^>]*>[\s\S]*?<\/button>/gi, "");
 }
 
+// wechat-svg.ts
+var WECHAT_SVG_RUNTIME = String.raw`
+var svgNS='http://www.w3.org/2000/svg';
+var svgItems=[],svgFallbackButton=null;
+function findSvgItems(scope){
+  return Array.from(scope.querySelectorAll('img,svg')).filter(function(node){
+    if(node.closest('.katex,button,.copy-code-button'))return false;
+    if(node.localName==='svg')return !node.parentElement.closest('svg');
+    return !node.closest('svg')&&(/^data:image\/svg\+xml[;,]/i.test(node.getAttribute('src')||'')||/\.svg(?:[?#]|$)/i.test(node.getAttribute('src')||''));
+  });
+}
+function svgSource(node){
+  if(node.localName==='svg')return new XMLSerializer().serializeToString(node);
+  var src=node.getAttribute('src')||'', comma=src.indexOf(',');
+  if(!/^data:image\/svg\+xml[;,]/i.test(src)||comma<0)throw Error('SVG must be embedded locally');
+  var payload=src.slice(comma+1);
+  if(/;base64/i.test(src.slice(0,comma))){
+    var bytes=Uint8Array.from(atob(payload),function(c){return c.charCodeAt(0);});
+    return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+  }
+  return decodeURIComponent(payload);
+}
+function parseSvg(source){
+  if(/<!DOCTYPE|<!ENTITY/i.test(source))throw Error('SVG document type not supported');
+  var doc=new DOMParser().parseFromString(source,'image/svg+xml'),svg=doc.documentElement;
+  if(svg.localName!=='svg'||svg.namespaceURI!==svgNS||doc.querySelector('parsererror'))throw Error('Invalid SVG');
+  return svg;
+}
+function makeInlineSvg(source,index){
+  var svg=parseSvg(source),nodes=[svg].concat(Array.from(svg.querySelectorAll('*')));
+  var tags=new Set('svg g defs path rect circle ellipse line polyline polygon text tspan textPath title desc linearGradient radialGradient stop clipPath mask pattern marker use symbol animate animateTransform animateMotion mpath set'.split(' '));
+  var properties=new Set('fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit opacity color font-family font-size font-weight font-style letter-spacing text-anchor dominant-baseline alignment-baseline visibility display stop-color stop-opacity clip-path mask marker-start marker-mid marker-end vector-effect paint-order transform transform-origin'.split(' '));
+  var geometry=new Set('x y x1 y1 x2 y2 cx cy r rx ry width height d points dx dy rotate textLength lengthAdjust viewBox preserveAspectRatio pathLength gradientUnits gradientTransform spreadMethod fx fy fr offset clipPathUnits maskUnits maskContentUnits patternUnits patternContentUnits patternTransform markerUnits markerWidth markerHeight refX refY orient'.split(' '));
+  var animation=new Set('attributeName attributeType begin end dur repeatCount repeatDur restart calcMode keyTimes keySplines keyPoints from to by values additive accumulate type path rotate origin'.split(' '));
+  var ids=new Map();
+  nodes.forEach(function(node){
+    if(node.namespaceURI!==svgNS||!tags.has(node.localName))throw Error('Unsupported SVG element');
+    var id=node.getAttribute('id');
+    if(id){if(ids.has(id))throw Error('Duplicate SVG ID');ids.set(id,'wxsvg'+index+'_'+ids.size);}
+  });
+  function reference(value){
+    if(value.includes(String.fromCharCode(92))||/javascript\s*:|data\s*:|https?\s*:|@import|expression\s*\(|[<>]/i.test(value))throw Error('External or unsafe SVG value');
+    var clean=value.replace(/url\(\s*(['"]?)#([^\s)'"]+)\1\s*\)/gi,function(_,q,id){
+      if(!ids.has(id))throw Error('Unknown SVG reference');
+      return 'url(#'+ids.get(id)+')';
+    });
+    if(/url\s*\(/i.test(clean.replace(/url\(#wxsvg\d+_\d+\)/g,'')))throw Error('External SVG reference');
+    return clean;
+  }
+  nodes.forEach(function(node){
+    var isAnimation=/^(animate|animateTransform|animateMotion|set)$/.test(node.localName);
+    Array.from(node.attributes).forEach(function(attr){
+      var name=attr.name,value=attr.value;
+      if(name==='xmlns'||name==='xmlns:xlink')return;
+      if(name==='id'){node.setAttribute('id',ids.get(value));return;}
+      if(name==='class'||name==='version'||name==='role'||name.indexOf('aria-')===0){node.removeAttribute(name);return;}
+      if(name==='href'||name==='xlink:href'){
+        if(value.charAt(0)!=='#'||!ids.has(value.slice(1)))throw Error('External SVG href');
+        node.setAttributeNS(attr.namespaceURI,name,'#'+ids.get(value.slice(1)));return;
+      }
+      if(name==='style'){
+        var stylePieces=value.split(';').filter(function(v){return v.trim();});
+        stylePieces.forEach(function(piece){
+          var colon=piece.indexOf(':'),key=piece.slice(0,colon).trim();
+          if(colon<0||!properties.has(key))throw Error('Unsupported SVG CSS');
+          node.setAttribute(key,reference(piece.slice(colon+1).trim()));
+        });
+        node.removeAttribute('style');return;
+      }
+      if(name==='attributeName'){
+        if(!isAnimation||(!properties.has(value)&&!geometry.has(value)))throw Error('Unsupported SVG animation target');
+        return;
+      }
+      if(name==='begin'||name==='end'){
+        if(!isAnimation)throw Error('Unsupported SVG timing');
+        node.setAttribute(name,value.split(';').map(function(part){
+          part=part.trim();
+          var match=part.match(/^([^\s.]+)\.(click|begin|end|repeat\(\d+\))(.*)$/);
+          if(match){if(!ids.has(match[1]))throw Error('Unknown animation target');return ids.get(match[1])+'.'+match[2]+match[3];}
+          if(!/^(?:indefinite|click|[+-]?(?:\d+:)*\d*\.?\d+(?:ms|s|min|h)?)$/.test(part))throw Error('Unsupported SVG timing');
+          return part;
+        }).join(';'));return;
+      }
+      if(!(properties.has(name)||geometry.has(name)||(isAnimation&&animation.has(name))))throw Error('Unsupported SVG attribute');
+      node.setAttribute(name,reference(value));
+    });
+  });
+  // SVG width is responsive in WeChat; keep original viewport and proportional height.
+  var vb=(svg.getAttribute('viewBox')||'').trim().split(/[ ,]+/).map(Number);
+  if(vb.length!==4||!vb.every(Number.isFinite)||vb[2]<=0||vb[3]<=0){
+    var w=Number((svg.getAttribute('width')||'').replace(/px$/,'')),h=Number((svg.getAttribute('height')||'').replace(/px$/,''));
+    if(!(w>0&&h>0))throw Error('Missing SVG dimensions');
+    svg.setAttribute('viewBox','0 0 '+w+' '+h);
+  }
+  svg.setAttribute('xmlns',svgNS);
+  svg.setAttribute('width','100%');
+  svg.removeAttribute('height');
+  svg.setAttribute('style','display:block;width:100%;height:auto;max-width:100%;margin:14px auto 20px;');
+  return svg;
+}
+function rasterSvg(source,node){
+  return new Promise(function(resolve,reject){
+    var image=new Image(),finished=false,timer;
+    function finish(error,result){if(finished)return;finished=true;clearTimeout(timer);if(error)reject(error);else resolve(result);}
+    image.onload=function(){try{
+      var w=image.naturalWidth,h=image.naturalHeight;
+      if(!(w>0&&h>0))throw Error('Invalid SVG dimensions');
+      var view=node.getBoundingClientRect(),scale=Math.min(2,2400/Math.max(w,h),Math.sqrt(4000000/(w*h)));
+      if(view.width>0)scale=Math.min(2400/Math.max(w,h),Math.sqrt(4000000/(w*h)),Math.max(scale,view.width*2/w));
+      var canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+      var ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      finish(null,canvas.toDataURL('image/png'));
+    }catch(e){finish(e);}};
+    image.onerror=function(){finish(Error('SVG rasterization failed'));};
+    timer=setTimeout(function(){finish(Error('SVG rasterization timed out'));},10000);
+    image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(source);
+  });
+}
+function prepareSvg(){
+  svgItems=findSvgItems(root).map(function(node,index){
+    var item={inline:null,png:null,alt:node.getAttribute('alt')||'SVG illustration',ready:false};
+    try{
+      var source=svgSource(node);parseSvg(source);
+      try{item.inline=makeInlineSvg(source,index);}catch(e){}
+      item.promise=rasterSvg(source,node).then(function(png){item.png=png;},function(){}).then(function(){item.ready=true;});
+    }catch(e){item.ready=true;item.promise=Promise.resolve();}
+    return item;
+  });
+  if(!svgItems.length)return;
+  svgFallbackButton=document.createElement('button');svgFallbackButton.type='button';svgFallbackButton.textContent='PNG兼容';
+  svgFallbackButton.className='theme-toggle';
+  svgFallbackButton.style.cssText='top:calc(max(1rem, env(safe-area-inset-top)) + 3rem);right:max(1rem, env(safe-area-inset-right));width:auto;padding:0 12px;border-radius:12px;font-size:12px;';
+  svgFallbackButton.title='复制公众号图文（SVG 转为静态 PNG，动画不保留）';
+  svgFallbackButton.setAttribute('aria-label',svgFallbackButton.title);
+  document.body.appendChild(svgFallbackButton);
+  svgFallbackButton.disabled=true; b.disabled=true;
+  b.title='正在准备 SVG 图片…';
+  Promise.all(svgItems.map(function(item){return item.promise;})).then(function(){b.disabled=false;b.title='复制公众号图文（SVG 矢量）';svgFallbackButton.disabled=false;});
+  svgFallbackButton.addEventListener('click',function(){runCopy(true,svgFallbackButton);});
+}
+function replaceSvgCopies(targets,forcePng){
+  var degraded=0;
+  if(targets.length!==svgItems.length)throw Error('SVG content changed');
+  targets.forEach(function(target,index){
+    var item=svgItems[index];
+    if(!forcePng&&item.inline){target.replaceWith(document.importNode(item.inline,true));return;}
+    if(!item.png)throw Error('第 '+(index+1)+' 张 SVG 无法转换，请先转为 PNG/GIF 或使用本地 SVG 附件');
+    var image=document.createElement('img');image.src=item.png;image.alt=item.alt;image.style.cssText='display:block;max-width:100%;height:auto;margin:14px auto 20px;';
+    target.replaceWith(image);degraded++;
+  });
+  return degraded;
+}
+`;
+
 // template-v5.ts
 var WECHAT_EDITORIAL_DEFAULTS = {
   wechatEditorialFontSize: 14,
@@ -1006,20 +1160,28 @@ if(css)editorialStyles.set(x,css);
   const applyStyle = editorial ? "var editorialStyle=editorialStyles.get(x);if(editorialStyle)x.setAttribute('style',editorialStyle);else if(styles[tag])x.setAttribute('style',styles[tag]);if(caption&&!editorialStyle)" : "if(styles[tag])x.setAttribute('style',styles[tag]);if(caption)";
   return `<script>(function(){
 var b=document.querySelector('.wechat-copy'),root=document.querySelector('main.prose'),busy=false,icon=b.innerHTML;
-function copy(){
+${editorial ? WECHAT_SVG_RUNTIME : ""}
+function copy(forcePng){
 var section=document.createElement('section');section.style.cssText='font-size:16px;line-height:1.8;color:#232429;background:#fff';
 var clone=root.cloneNode(true);
+${editorial ? "var svgTargets=findSvgItems(clone);" : ""}
 clone.querySelectorAll('.wechat-research').forEach(function(x){var label=x.textContent.trim();var p=document.createElement('p');p.setAttribute('class','wechat-research');p.setAttribute('style','text-align:center;margin:24px 0;font-size:14px;line-height:1.8;color:#244c7c;font-weight:500;');p.textContent='\u2014\u2014 '+label+' \u2014\u2014';x.replaceWith(p);});
-clone.querySelectorAll('button,script,style,.line-numbers,.copy-code-button').forEach(function(x){x.remove();});
+clone.querySelectorAll('button,script,style,.line-numbers,.copy-code-button').forEach(function(x){if(!x.closest('svg'))x.remove();});
 clone.querySelectorAll('.table-scroll').forEach(function(x){x.replaceWith.apply(x,Array.from(x.childNodes));});
 var styles={p:'font-size:16px;line-height:1.8;margin:0 0 20px;color:#232429;',img:'display:block;max-width:100%;height:auto;margin:0 auto;',a:'color:#315c98;text-decoration:none;',h1:'font-size:28px;line-height:1.35;font-weight:bold;margin:0 0 16px;color:#232429;',h2:'font-size:22px;line-height:1.4;font-weight:bold;margin:32px 0 16px;padding-bottom:8px;border-bottom:1px solid #e8e9ee;color:#232429;',h3:'font-size:18px;line-height:1.4;font-weight:bold;margin:24px 0 12px;color:#232429;',table:'border-collapse:collapse;width:100%;margin:16px 0;font-size:13px;line-height:1.5;',th:'border:1px solid #e0e3e8;padding:6px;background:#eef3f9;font-weight:bold;word-break:break-word;',td:'border:1px solid #e0e3e8;padding:6px;word-break:break-word;',div:'margin:0 0 16px;',blockquote:'margin:0 0 20px;padding:12px;border-left:3px solid #5a4fd0;background:#f7f7f9;',ul:'margin:0 0 20px;padding-left:24px;',ol:'margin:0 0 20px;padding-left:24px;',pre:'white-space:pre-wrap;word-break:break-word;background:#f6f6f8;padding:12px;',code:'font-family:monospace;'};
-${editorialSetup}clone.querySelectorAll('*').forEach(function(x){var tag=x.tagName.toLowerCase();if(x.closest('.katex,.wechat-signature,.wechat-research'))return;var caption=tag==='p'&&/^(\u56FE[\uFF5C|\uFF1A:]|\u8868[\uFF5C|\uFF1A:])/.test(x.textContent.trim());x.removeAttribute('style');x.removeAttribute('class');x.removeAttribute('id');x.removeAttribute('width');x.removeAttribute('height');x.removeAttribute('align');${applyStyle}x.setAttribute('style','font-size:13px;line-height:1.6;color:#666;text-align:center;margin:0 0 20px;');});
+${editorialSetup}clone.querySelectorAll('*').forEach(function(x){var tag=x.tagName.toLowerCase();if(x.closest('.katex,.wechat-signature,.wechat-research${editorial ? ",svg" : ""}'))return;var caption=tag==='p'&&/^(\u56FE[\uFF5C|\uFF1A:]|\u8868[\uFF5C|\uFF1A:])/.test(x.textContent.trim());x.removeAttribute('style');x.removeAttribute('class');x.removeAttribute('id');x.removeAttribute('width');x.removeAttribute('height');x.removeAttribute('align');${applyStyle}x.setAttribute('style','font-size:13px;line-height:1.6;color:#666;text-align:center;margin:0 0 20px;');});
+${editorial ? "var degraded=replaceSvgCopies(svgTargets,forcePng);" : ""}
 while(clone.firstChild)section.appendChild(clone.firstChild);
 var host=document.createElement('div');host.style.cssText='position:fixed;left:-10000px;top:0;width:680px;pointer-events:none;background:white;color:#232429';host.appendChild(section);document.body.appendChild(host);
 var selection=window.getSelection(),saved=[];for(var i=0;i<selection.rangeCount;i++)saved.push(selection.getRangeAt(i).cloneRange());
-try{var range=document.createRange();range.selectNodeContents(section);selection.removeAllRanges();selection.addRange(range);if(!document.execCommand('copy'))throw Error('copy failed');}finally{selection.removeAllRanges();host.remove();saved.forEach(function(r){selection.addRange(r);});}
+var exactCopy=null;
+${editorial ? "if(!forcePng&&svgTargets.length&&section.querySelector('svg')){exactCopy=function(event){if(!event.clipboardData)return;event.clipboardData.setData('text/html',section.outerHTML);event.clipboardData.setData('text/plain',section.textContent||'');event.preventDefault();};document.addEventListener('copy',exactCopy);}" : ""}
+try{var range=document.createRange();range.selectNodeContents(section);selection.removeAllRanges();selection.addRange(range);if(!document.execCommand('copy'))throw Error('copy failed');}finally{if(exactCopy)document.removeEventListener('copy',exactCopy);selection.removeAllRanges();host.remove();saved.forEach(function(r){selection.addRange(r);});}
+${editorial ? "return degraded;" : ""}
 }
-b.addEventListener('click',function(){if(busy)return;busy=true;b.disabled=true;b.title='\u6B63\u5728\u590D\u5236\u2026';b.innerHTML='\u2026';try{copy();b.innerHTML='\u2713';b.title='\u5DF2\u590D\u5236';}catch(e){b.innerHTML='!';b.title='\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5';}finally{setTimeout(function(){busy=false;b.disabled=false;b.innerHTML=icon;b.title='\u590D\u5236\u516C\u4F17\u53F7\u56FE\u6587';},1500);}});
+function runCopy(forcePng,button){if(busy)return;busy=true;b.disabled=true;if(typeof svgFallbackButton!=='undefined'&&svgFallbackButton)svgFallbackButton.disabled=true;var prior=button.innerHTML;button.title='\u6B63\u5728\u590D\u5236\u2026';button.innerHTML='\u2026';try{var degraded=copy(forcePng);button.innerHTML='\u2713';button.title=degraded?'\u5DF2\u590D\u5236\uFF08'+degraded+' \u5F20 SVG \u5DF2\u8F6C\u6362\u4E3A\u9759\u6001 PNG\uFF09':'\u5DF2\u590D\u5236';if(degraded&&!forcePng)alert('\u5DF2\u590D\u5236\u3002'+degraded+' \u5F20 SVG \u4E0D\u652F\u6301\u5B89\u5168\u5185\u8054\uFF0C\u5DF2\u8F6C\u4E3A\u9759\u6001 PNG\uFF0C\u52A8\u753B\u4E0D\u4F1A\u4FDD\u7559\u3002');}catch(e){button.innerHTML='!';button.title='\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5';if(typeof svgItems!=='undefined'&&svgItems.length)alert('\u590D\u5236\u5931\u8D25\uFF1A'+e.message);}finally{setTimeout(function(){busy=false;b.disabled=false;button.innerHTML=prior;b.title=button===b?'\u590D\u5236\u516C\u4F17\u53F7\u56FE\u6587':'\u590D\u5236\u516C\u4F17\u53F7\u56FE\u6587\uFF08SVG \u8F6C\u9759\u6001 PNG\uFF09';if(typeof svgFallbackButton!=='undefined'&&svgFallbackButton)svgFallbackButton.disabled=false;},1500);}}
+b.addEventListener('click',function(){runCopy(false,b);});
+${editorial ? "prepareSvg();" : ""}
 })();<\/script>`;
 }
 

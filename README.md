@@ -87,3 +87,14 @@ AGENTS.md              # 协作规则（构建同步、发布规范）
 ## License
 
 [MIT](LICENSE) © wshRepo
+
+
+## V5.1：SVG 图片兼容（1.3.1）
+
+- Obsidian 继续使用本地 SVG 附件（如 `![[动态流程.svg]]`），单文件 HTML 保留原始 SVG 和可由浏览器播放的动画。
+- V5 的「复制公众号图文」会将独立的、受支持的静态 SVG 和 SMIL 动画（animate、animateTransform、animateMotion、set）转换为安全的内联 SVG，并保留渐变、局部 ID 引用和尺寸比例。不同图的 ID 自动隔离。
+- 对 CSS 动画、外部资源、脚本及不受支持的元素不强行内联；可栅格化的内容自动转为高清静态 PNG，并明确提示动画丢失。远程 SVG 请先下载为本地附件。
+- 有 SVG 时右上角额外出现「PNG兼容」按钮，点击将全部 SVG 转成静态 PNG。若转换失败会提示，不会静默丢图。现有 PNG、GIF 和 V5 排版仍使用旧路径。原 HTML 不受降级影响。
+- 微信编辑器可能过滤内联 SVG 或动画属性；请保存草稿并在手机微信上预览。若不显示，使用 PNG 兼容按钮；必须保留不兼容动画时请提供 GIF。插件不承诺转换任意 SVG 为 GIF。
+
+测试：`node tests/wechat-svg-test.cjs`（需安装 Playwright、Chromium，可通过 CHROMIUM_PATH 指定浏览器路径）。测试模拟剪贴板，不替代微信后台实际验收。

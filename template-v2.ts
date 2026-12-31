@@ -15,6 +15,7 @@
 
 /* 模板版本类型 TemplateVersion 已迁至 template-types.ts，由 main.ts 统一引用 */
 import { stripLegacyCopyButtons } from './html-utils';
+import { WECHAT_SVG_RUNTIME } from './wechat-svg';
 import { buildWechatEditorialCss, type WechatEditorialProfile } from './template-v5';
 
 /**
@@ -940,19 +941,27 @@ if(css)editorialStyles.set(x,css);
     : "if(styles[tag])x.setAttribute('style',styles[tag]);if(caption)";
   return `<script>(function(){
 var b=document.querySelector('.wechat-copy'),root=document.querySelector('main.prose'),busy=false,icon=b.innerHTML;
-function copy(){
+${editorial ? WECHAT_SVG_RUNTIME : ''}
+function copy(forcePng){
 var section=document.createElement('section');section.style.cssText='font-size:16px;line-height:1.8;color:#232429;background:#fff';
 var clone=root.cloneNode(true);
+${editorial ? 'var svgTargets=findSvgItems(clone);' : ''}
 clone.querySelectorAll('.wechat-research').forEach(function(x){var label=x.textContent.trim();var p=document.createElement('p');p.setAttribute('class','wechat-research');p.setAttribute('style','text-align:center;margin:24px 0;font-size:14px;line-height:1.8;color:#244c7c;font-weight:500;');p.textContent='—— '+label+' ——';x.replaceWith(p);});
-clone.querySelectorAll('button,script,style,.line-numbers,.copy-code-button').forEach(function(x){x.remove();});
+clone.querySelectorAll('button,script,style,.line-numbers,.copy-code-button').forEach(function(x){if(!x.closest('svg'))x.remove();});
 clone.querySelectorAll('.table-scroll').forEach(function(x){x.replaceWith.apply(x,Array.from(x.childNodes));});
 var styles={p:'font-size:16px;line-height:1.8;margin:0 0 20px;color:#232429;',img:'display:block;max-width:100%;height:auto;margin:0 auto;',a:'color:#315c98;text-decoration:none;',h1:'font-size:28px;line-height:1.35;font-weight:bold;margin:0 0 16px;color:#232429;',h2:'font-size:22px;line-height:1.4;font-weight:bold;margin:32px 0 16px;padding-bottom:8px;border-bottom:1px solid #e8e9ee;color:#232429;',h3:'font-size:18px;line-height:1.4;font-weight:bold;margin:24px 0 12px;color:#232429;',table:'border-collapse:collapse;width:100%;margin:16px 0;font-size:13px;line-height:1.5;',th:'border:1px solid #e0e3e8;padding:6px;background:#eef3f9;font-weight:bold;word-break:break-word;',td:'border:1px solid #e0e3e8;padding:6px;word-break:break-word;',div:'margin:0 0 16px;',blockquote:'margin:0 0 20px;padding:12px;border-left:3px solid #5a4fd0;background:#f7f7f9;',ul:'margin:0 0 20px;padding-left:24px;',ol:'margin:0 0 20px;padding-left:24px;',pre:'white-space:pre-wrap;word-break:break-word;background:#f6f6f8;padding:12px;',code:'font-family:monospace;'};
-${editorialSetup}clone.querySelectorAll('*').forEach(function(x){var tag=x.tagName.toLowerCase();if(x.closest('.katex,.wechat-signature,.wechat-research'))return;var caption=tag==='p'&&/^(图[｜|：:]|表[｜|：:])/.test(x.textContent.trim());x.removeAttribute('style');x.removeAttribute('class');x.removeAttribute('id');x.removeAttribute('width');x.removeAttribute('height');x.removeAttribute('align');${applyStyle}x.setAttribute('style','font-size:13px;line-height:1.6;color:#666;text-align:center;margin:0 0 20px;');});
+${editorialSetup}clone.querySelectorAll('*').forEach(function(x){var tag=x.tagName.toLowerCase();if(x.closest('.katex,.wechat-signature,.wechat-research${editorial ? ',svg' : ''}'))return;var caption=tag==='p'&&/^(图[｜|：:]|表[｜|：:])/.test(x.textContent.trim());x.removeAttribute('style');x.removeAttribute('class');x.removeAttribute('id');x.removeAttribute('width');x.removeAttribute('height');x.removeAttribute('align');${applyStyle}x.setAttribute('style','font-size:13px;line-height:1.6;color:#666;text-align:center;margin:0 0 20px;');});
+${editorial ? 'var degraded=replaceSvgCopies(svgTargets,forcePng);' : ''}
 while(clone.firstChild)section.appendChild(clone.firstChild);
 var host=document.createElement('div');host.style.cssText='position:fixed;left:-10000px;top:0;width:680px;pointer-events:none;background:white;color:#232429';host.appendChild(section);document.body.appendChild(host);
 var selection=window.getSelection(),saved=[];for(var i=0;i<selection.rangeCount;i++)saved.push(selection.getRangeAt(i).cloneRange());
-try{var range=document.createRange();range.selectNodeContents(section);selection.removeAllRanges();selection.addRange(range);if(!document.execCommand('copy'))throw Error('copy failed');}finally{selection.removeAllRanges();host.remove();saved.forEach(function(r){selection.addRange(r);});}
+var exactCopy=null;
+${editorial ? "if(!forcePng&&svgTargets.length&&section.querySelector('svg')){exactCopy=function(event){if(!event.clipboardData)return;event.clipboardData.setData('text/html',section.outerHTML);event.clipboardData.setData('text/plain',section.textContent||'');event.preventDefault();};document.addEventListener('copy',exactCopy);}" : ''}
+try{var range=document.createRange();range.selectNodeContents(section);selection.removeAllRanges();selection.addRange(range);if(!document.execCommand('copy'))throw Error('copy failed');}finally{if(exactCopy)document.removeEventListener('copy',exactCopy);selection.removeAllRanges();host.remove();saved.forEach(function(r){selection.addRange(r);});}
+${editorial ? 'return degraded;' : ''}
 }
-b.addEventListener('click',function(){if(busy)return;busy=true;b.disabled=true;b.title='正在复制…';b.innerHTML='…';try{copy();b.innerHTML='✓';b.title='已复制';}catch(e){b.innerHTML='!';b.title='复制失败，请重试';}finally{setTimeout(function(){busy=false;b.disabled=false;b.innerHTML=icon;b.title='复制公众号图文';},1500);}});
+function runCopy(forcePng,button){if(busy)return;busy=true;b.disabled=true;if(typeof svgFallbackButton!=='undefined'&&svgFallbackButton)svgFallbackButton.disabled=true;var prior=button.innerHTML;button.title='正在复制…';button.innerHTML='…';try{var degraded=copy(forcePng);button.innerHTML='✓';button.title=degraded?'已复制（'+degraded+' 张 SVG 已转换为静态 PNG）':'已复制';if(degraded&&!forcePng)alert('已复制。'+degraded+' 张 SVG 不支持安全内联，已转为静态 PNG，动画不会保留。');}catch(e){button.innerHTML='!';button.title='复制失败，请重试';if(typeof svgItems!=='undefined'&&svgItems.length)alert('复制失败：'+e.message);}finally{setTimeout(function(){busy=false;b.disabled=false;button.innerHTML=prior;b.title=button===b?'复制公众号图文':'复制公众号图文（SVG 转静态 PNG）';if(typeof svgFallbackButton!=='undefined'&&svgFallbackButton)svgFallbackButton.disabled=false;},1500);}}
+b.addEventListener('click',function(){runCopy(false,b);});
+${editorial ? 'prepareSvg();' : ''}
 })();</script>`;
 }
